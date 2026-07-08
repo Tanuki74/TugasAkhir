@@ -7,24 +7,29 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
-#[Fillable(['guru_id', 'mata_pelajaran_id', 'tahun_akademik_id', 'title', 'description'])]
+#[Fillable(['guru_id', 'mata_pelajaran_id', 'tahun_akademik_id', 'classroom_id', 'title', 'description'])]
 class LearningModule extends Model
 {
     use HasFactory, SoftDeletes;
 
+    public function classroom()
+    {
+        return $this->belongsTo(Classroom::class)->withTrashed();
+    }
+
     public function guru()
     {
-        return $this->belongsTo(Guru::class);
+        return $this->belongsTo(Guru::class)->withTrashed();
     }
 
     public function mataPelajaran()
     {
-        return $this->belongsTo(MataPelajaran::class, 'mata_pelajaran_id');
+        return $this->belongsTo(MataPelajaran::class, 'mata_pelajaran_id')->withTrashed();
     }
 
     public function tahunAkademik()
     {
-        return $this->belongsTo(TahunAkademik::class, 'tahun_akademik_id');
+        return $this->belongsTo(TahunAkademik::class, 'tahun_akademik_id')->withTrashed();
     }
 
     public function materis()

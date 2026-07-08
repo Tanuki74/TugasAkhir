@@ -25,6 +25,15 @@ Route::get('/dashboard', function () {
         $data['total_murid'] = \App\Models\Murid::count();
         $data['total_kelas'] = \App\Models\Classroom::where('is_active', true)->count();
         $data['total_modul'] = \App\Models\LearningModule::count();
+
+        // Data tambahan untuk dashboard admin yang lebih informatif
+        $data['active_semester'] = \App\Models\Semester::where('is_active', true)->with('tahunAkademik')->first();
+        $data['classrooms'] = \App\Models\Classroom::with(['jurusan', 'tahunAkademik'])
+            ->withCount('murids')
+            ->orderBy('created_at', 'desc')
+            ->limit(5)
+            ->get();
+        $data['recent_gurus'] = \App\Models\Guru::orderBy('created_at', 'desc')->limit(5)->get();
     } elseif ($user->role === 'guru') {
         $guru = $user->guru;
         $moduleIds = $guru ? \App\Models\LearningModule::where('guru_id', $guru->id)->pluck('id') : collect();
@@ -42,30 +51,28 @@ Route::get('/dashboard', function () {
         if ($murid) {
             $classroom = $murid->classroom;
             if ($classroom) {
-                $modules = \App\Models\LearningModule::where('tahun_akademik_id', $classroom->tahun_akademik_id)
-                    ->whereHas('mataPelajaran', function ($query) use ($classroom) {
-                        $query->where('is_active', true)
-                              ->where(function ($q) use ($classroom) {
-                                  $q->whereNull('jurusan_id')
-                                    ->orWhere('jurusan_id', $classroom->jurusan_id);
-                              });
-                    })->get();
+                $modules = \App\Models\LearningModule::where('classroom_id', $classroom->id)->get();
 
                 $data['total_modul'] = $modules->count();
 
                 $moduleIds = $modules->pluck('id');
-                $tugasList = \App\Models\LearningModuleTugas::whereIn('learning_module_id', $moduleIds)->get();
+                $tugasList = \App\Models\LearningModuleTugas::whereIn('learning_module_id', $moduleIds)
+                    ->with(['learningModule.mataPelajaran'])
+                    ->get();
                 $submittedTugasIds = \App\Models\TugasSubmission::where('murid_id', $murid->id)->pluck('learning_module_tugas_id')->toArray();
 
+                $unsubmittedTasksList = [];
                 $unsubmittedCount = 0;
                 foreach ($tugasList as $t) {
                     if (!in_array($t->id, $submittedTugasIds)) {
                         if (!$t->due_date || $t->due_date->isFuture()) {
                             $unsubmittedCount++;
+                            $unsubmittedTasksList[] = $t;
                         }
                     }
                 }
                 $data['unsubmitted_tasks'] = $unsubmittedCount;
+                $data['unsubmitted_tasks_list'] = $unsubmittedTasksList;
 
                 $absensis = \App\Models\LearningModuleAbsensi::where('murid_id', $murid->id)->get();
                 $totalHadir = $absensis->where('status', 'hadir')->count();
@@ -74,11 +81,13 @@ Route::get('/dashboard', function () {
             } else {
                 $data['total_modul'] = 0;
                 $data['unsubmitted_tasks'] = 0;
+                $data['unsubmitted_tasks_list'] = [];
                 $data['attendance_percentage'] = 100;
             }
         } else {
             $data['total_modul'] = 0;
             $data['unsubmitted_tasks'] = 0;
+            $data['unsubmitted_tasks_list'] = [];
             $data['attendance_percentage'] = 100;
         }
     }
@@ -163,6 +172,7 @@ Route::middleware(['auth', 'role:murid'])->prefix('murid')->name('murid.')->grou
     Route::get('learning-modules/{learning_module}', [\App\Http\Controllers\MuridLearningModuleController::class, 'show'])->name('learning-modules.show');
     Route::get('learning-modules/{learning_module}/materis', [\App\Http\Controllers\MuridLearningModuleController::class, 'materis'])->name('learning-modules.materis.index');
     Route::get('learning-modules/{learning_module}/tugas', [\App\Http\Controllers\MuridLearningModuleController::class, 'tugas'])->name('learning-modules.tugas.index');
+    Route::get('learning-modules/{learning_module}/tugas/{tuga}', [\App\Http\Controllers\MuridLearningModuleController::class, 'tugasShow'])->name('learning-modules.tugas.show');
     Route::post('learning-modules/{learning_module}/tugas/{tuga}/submit', [\App\Http\Controllers\TugasSubmissionController::class, 'store'])->name('learning-modules.tugas.submit');
     Route::get('learning-modules/{learning_module}/rekap-nilai', [\App\Http\Controllers\MuridLearningModuleController::class, 'rekapNilai'])->name('learning-modules.rekap-nilai');
 

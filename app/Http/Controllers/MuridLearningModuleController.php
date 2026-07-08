@@ -30,19 +30,9 @@ class MuridLearningModuleController extends Controller
             abort(403, 'Kelas Anda tidak aktif atau tidak ditemukan.');
         }
 
-        // Check if learning module has the same academic year
-        if ($learningModule->tahun_akademik_id != $classroom->tahun_akademik_id) {
-            abort(403, 'Aksi tidak diizinkan. Modul tidak sesuai dengan tahun akademik kelas Anda.');
-        }
-
-        // Check if subject is suitable for the student's jurusan
-        $subject = $learningModule->mataPelajaran;
-        if (!$subject || !$subject->is_active) {
-            abort(403, 'Mata pelajaran untuk modul ini tidak aktif atau tidak ditemukan.');
-        }
-
-        if ($subject->jurusan_id !== null && $subject->jurusan_id !== $classroom->jurusan_id) {
-            abort(403, 'Aksi tidak diizinkan. Modul tidak sesuai dengan jurusan kelas Anda.');
+        // Check if learning module has the same classroom
+        if ($learningModule->classroom_id !== $classroom->id) {
+            abort(403, 'Aksi tidak diizinkan. Modul tidak ditujukan untuk kelas Anda.');
         }
     }
 
@@ -57,14 +47,7 @@ class MuridLearningModuleController extends Controller
         if (!$classroom) {
             $learningModules = collect();
         } else {
-            $learningModules = LearningModule::where('tahun_akademik_id', $classroom->tahun_akademik_id)
-                ->whereHas('mataPelajaran', function ($query) use ($classroom) {
-                    $query->where('is_active', true)
-                          ->where(function ($q) use ($classroom) {
-                              $q->whereNull('jurusan_id')
-                                ->orWhere('jurusan_id', $classroom->jurusan_id);
-                          });
-                })
+            $learningModules = LearningModule::where('classroom_id', $classroom->id)
                 ->with(['guru.user', 'mataPelajaran', 'tahunAkademik'])
                 ->withCount(['materis', 'tugas', 'quizzes', 'ujians'])
                 ->latest()
@@ -113,7 +96,8 @@ class MuridLearningModuleController extends Controller
             'id' => $item->id,
             'title' => $item->title,
             'type' => 'materi',
-            'description' => \Illuminate\Support\Str::limit($item->content, 80),
+            'label' => 'Buka Materi',
+            'description' => \Illuminate\Support\Str::limit(strip_tags($item->content), 80),
             'created_at' => $item->created_at,
             'created_at_formatted' => $item->created_at->translatedFormat('d F Y H:i'),
             'due_date_formatted' => null,
@@ -126,20 +110,22 @@ class MuridLearningModuleController extends Controller
             'id' => $item->id,
             'title' => $item->title,
             'type' => 'tugas',
-            'description' => \Illuminate\Support\Str::limit($item->instructions, 80),
+            'label' => 'Lihat Detail Tugas',
+            'description' => \Illuminate\Support\Str::limit(strip_tags($item->instructions), 80),
             'created_at' => $item->created_at,
             'created_at_formatted' => $item->created_at->translatedFormat('d F Y H:i'),
             'due_date_formatted' => $item->due_date ? $item->due_date->translatedFormat('d F Y H:i') : null,
             'is_recent' => $item->created_at->diffInDays(now()) <= 7,
             'is_upcoming' => $item->due_date ? $item->due_date->isFuture() : false,
-            'url' => route('murid.learning-modules.tugas.index', [$learningModule->id, 'semester_id' => $selectedSemesterId]),
+            'url' => route('murid.learning-modules.tugas.show', [$learningModule->id, $item->id]),
         ]);
 
         $quizzesMapped = $recentQuizzes->map(fn($item) => [
             'id' => $item->id,
             'title' => $item->title,
             'type' => 'kuis',
-            'description' => \Illuminate\Support\Str::limit($item->instructions, 80),
+            'label' => 'Buka Kuis',
+            'description' => \Illuminate\Support\Str::limit(strip_tags($item->instructions), 80),
             'created_at' => $item->created_at,
             'created_at_formatted' => $item->created_at->translatedFormat('d F Y H:i'),
             'due_date_formatted' => $item->due_date ? $item->due_date->translatedFormat('d F Y H:i') : null,
@@ -152,7 +138,8 @@ class MuridLearningModuleController extends Controller
             'id' => $item->id,
             'title' => $item->title,
             'type' => 'ujian',
-            'description' => \Illuminate\Support\Str::limit($item->instructions, 80),
+            'label' => 'Buka Ujian',
+            'description' => \Illuminate\Support\Str::limit(strip_tags($item->instructions), 80),
             'created_at' => $item->created_at,
             'created_at_formatted' => $item->created_at->translatedFormat('d F Y H:i'),
             'due_date_formatted' => $item->due_date ? $item->due_date->translatedFormat('d F Y H:i') : null,
@@ -232,6 +219,26 @@ class MuridLearningModuleController extends Controller
             ->get();
 
         return view('murid.learning_modules.tugas.index', compact('learningModule', 'tugas', 'semesters', 'selectedSemester'));
+    }
+
+    public function tugasShow(LearningModule $learningModule, LearningModuleTugas $tuga)
+    {
+        $this->authorizeModule($learningModule);
+
+        if ($tuga->learning_module_id !== $learningModule->id) {
+            abort(404);
+        }
+
+        $learningModule->load('mataPelajaran');
+        $murid = auth()->user()->murid;
+
+        $tuga->load(['submissions' => function ($query) use ($murid) {
+            $query->where('murid_id', $murid->id);
+        }]);
+
+        $submission = $tuga->submissions->first();
+
+        return view('murid.learning_modules.tugas.show', compact('learningModule', 'tuga', 'submission'));
     }
 
     public function quizzes(LearningModule $learningModule)
